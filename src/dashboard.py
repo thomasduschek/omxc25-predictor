@@ -28,6 +28,7 @@ from src.reference_period import (
 )
 
 from src.period_analysis import analyze_period
+from src.dashboard_free_float_quality import render_free_float_quality
 
 from src.dashboard_archive import (
     render_forecast_archive,
@@ -643,6 +644,10 @@ if official_period is not None:
 
         for warning in period_analysis["warnings"]:
             st.warning(warning)
+
+        render_free_float_quality(
+            period_analysis.get("free_float_quality")
+        )
 
     except Exception as exc:
 

@@ -2,6 +2,7 @@
 from datetime import date
 
 from src.db import connect
+from src.free_float_quality import assess_free_float_quality
 
 from src.reference_period import (
     get_active_reference_period,
@@ -165,9 +166,18 @@ def analyze_period(
                     "but final market data are missing."
                 )
 
+        quality = assess_free_float_quality(
+            result["free_float_date"]
+        )
+
+        warnings.extend(
+            quality.get("warnings", [])
+        )
+
         return {
             **result,
             **metadata,
+            "free_float_quality": quality,
             "calculation_mode": mode,
             "top35_applied": True,
             "free_float_age_days": snapshot_age,

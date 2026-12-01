@@ -29,6 +29,11 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
+      - name: Prepare raw data directory
+        run: |
+          mkdir -p data/raw
+          find data/raw -maxdepth 1 -type f -name '*.csv' -delete
+
       - name: Fetch latest Nasdaq data
         run: python -m src.fetch_nasdaq
 
@@ -67,9 +72,15 @@ jobs:
           con.close()
           PY
 
+      - name: Update daily free float and Top 35
+        id: free_float_update
+        if: steps.c25_check.outputs.exit_code == '0'
+        continue-on-error: true
+        run: python -m src.update_daily_free_float --commit
+
       - name: Archive daily OMXC25 forecast
         id: forecast_archive
-        if: steps.c25_check.outputs.exit_code == '0'
+        if: steps.c25_check.outputs.exit_code == '0' && steps.free_float_update.outputs.snapshot_ready == 'true'
         continue-on-error: true
         run: python -m src.archive_daily_forecast
 
@@ -80,6 +91,10 @@ jobs:
 
           if [ "${{ steps.c25_check.outputs.exit_code }}" != "0" ]; then
             echo "Forecast not archived: official membership check did not pass." >> "$GITHUB_STEP_SUMMARY"
+          elif [ "${{ steps.free_float_update.outputs.status }}" = "MARKET_CLOSED" ]; then
+            echo "Forecast not archived: market closed." >> "$GITHUB_STEP_SUMMARY"
+          elif [ "${{ steps.free_float_update.outputs.snapshot_ready }}" != "true" ]; then
+            echo "Forecast not archived: free-float update failed or incomplete." >> "$GITHUB_STEP_SUMMARY"
           elif [ "${{ steps.forecast_archive.outcome }}" = "success" ]; then
             echo "Forecast archive completed successfully." >> "$GITHUB_STEP_SUMMARY"
           else
@@ -127,3 +142,27 @@ jobs:
             echo "## ❌ Unexpected OMXC25 check result" >> "$GITHUB_STEP_SUMMARY"
             echo "Exit code: $code" >> "$GITHUB_STEP_SUMMARY"
             exit 1
+
+      - name: Verify daily forecast pipeline
+        if: always()
+        run: |
+          if [ "${{ steps.c25_check.outputs.exit_code }}" != "0" ]; then
+            exit 1
+          fi
+
+          if [ "${{ steps.free_float_update.outputs.status }}" = "MARKET_CLOSED" ]; then
+            echo "No forecast required on non-trading day."
+            exit 0
+          fi
+
+          if [ "${{ steps.free_float_update.outputs.snapshot_ready }}" != "true" ]; then
+            echo "ERROR: Daily free-float update did not complete."
+            exit 1
+          fi
+
+          if [ "${{ steps.forecast_archive.outcome }}" != "success" ]; then
+            echo "ERROR: Forecast archive did not complete."
+            exit 1
+          fi
+
+          echo "PASS: Daily forecast pipeline completed"

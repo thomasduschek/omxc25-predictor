@@ -163,8 +163,12 @@ def classify_ownership_positions(con):
             owner,
             source
         FROM ownership_positions
-        WHERE classification_status IS NULL
-           OR classification_status = 'REVIEW'
+        WHERE (
+            classification_status IS NULL
+            OR classification_status = 'REVIEW'
+        )
+        AND COALESCE(classification_method, '')
+            NOT IN ('manual', 'manual_verified')
         ORDER BY as_of_date, ticker, owner
         """
     ).fetchall()

@@ -81,6 +81,17 @@ def main():
 
     con = connect()
 
+    con.execute(
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS
+            uq_company_market_snapshot
+        ON company_market_snapshot (
+            snapshot_date,
+            ticker
+        )
+        """
+    )
+
     snapshot_date = date.today()
 
     successful = 0

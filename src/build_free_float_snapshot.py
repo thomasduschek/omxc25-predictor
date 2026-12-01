@@ -127,17 +127,34 @@ def latest_share_capital(
     as_of_date,
 ):
     """
-    Authoritative share count.
-
-    Priority:
-    1. Parsed Nasdaq share-capital history
-    2. Nasdaq-derived company_market_snapshot
-
-    Yahoo share counts are NEVER used as the authoritative
-    number of shares.
+    Select the latest valid Nasdaq-derived share count.
+    Yahoo share counts are never authoritative.
     """
 
-    row = con.execute(
+    candidates = []
+
+    market = latest_market_snapshot(
+        con,
+        ticker,
+        as_of_date,
+    )
+
+    if market is not None:
+
+        market_date, shares, market_cap, source = market
+
+        if shares is not None and shares > 0:
+
+            candidates.append({
+                "date": market_date,
+                "shares": shares,
+                "share_class": None,
+                "source_type": "company_market_snapshot",
+                "source": source,
+                "method": "NASDAQ_MARKET_SNAPSHOT",
+            })
+
+    rows = con.execute(
         """
         SELECT
             as_of_date,
@@ -148,52 +165,49 @@ def latest_share_capital(
         FROM share_capital_history
         WHERE ticker = ?
           AND as_of_date <= ?
+          AND total_shares > 0
+          AND source_type = 'nasdaq_news'
         ORDER BY as_of_date DESC
-        LIMIT 1
         """,
-        [
-            ticker,
-            as_of_date,
-        ],
-    ).fetchone()
+        [ticker, as_of_date],
+    ).fetchall()
 
-    if row is not None:
-        return {
-            "date": row[0],
-            "shares": row[1],
-            "share_class": row[2],
-            "source_type": row[3],
-            "source": row[4],
+    _, expected_class = split_share_class(ticker)
+
+    for row in rows:
+
+        share_date, shares, share_class, source_type, source = row
+
+        if expected_class is not None:
+
+            if share_class is None:
+                continue
+
+            if (
+                str(share_class).strip().upper()
+                != expected_class
+            ):
+                continue
+
+        candidates.append({
+            "date": share_date,
+            "shares": shares,
+            "share_class": share_class,
+            "source_type": source_type,
+            "source": source,
             "method": "NASDAQ_SHARE_CAPITAL",
-        }
+        })
 
-    market = latest_market_snapshot(
-        con,
-        ticker,
-        as_of_date,
+    if not candidates:
+        return None
+
+    return max(
+        candidates,
+        key=lambda item: (
+            item["date"],
+            item["method"] == "NASDAQ_MARKET_SNAPSHOT",
+        ),
     )
-
-    if market is None:
-        return None
-
-    (
-        market_date,
-        shares,
-        market_cap,
-        source,
-    ) = market
-
-    if shares is None:
-        return None
-
-    return {
-        "date": market_date,
-        "shares": shares,
-        "share_class": None,
-        "source_type": "company_market_snapshot",
-        "source": source,
-        "method": "NASDAQ_MARKET_SNAPSHOT",
-    }
 
 
 # =========================================================
