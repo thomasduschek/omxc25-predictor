@@ -21,7 +21,25 @@ if str(ROOT) not in sys.path:
 # =========================================================
 
 from src.db import connect, init
-from src.reference_period import active_period
+from src.reference_period import (
+    active_period,
+    get_reference_period,
+    get_active_reference_period,
+)
+
+from src.period_analysis import analyze_period
+
+from src.dashboard_archive import (
+    render_forecast_archive,
+)
+
+from src.dashboard_history import (
+    render_historical_analysis,
+)
+
+from src.trading_calendar import trading_days
+
+from src.c25_membership import get_c25_members
 
 from src.projected_cutoff import (
     build_forecast,
@@ -228,61 +246,33 @@ def build_reference_periods():
         max_db_date.year + 2,
     ):
 
-        # June review
-        june_start = date(
-            year - 1,
-            12,
-            1,
-        )
+        for month in (6, 12):
 
-        june_end = date(
-            year,
-            5,
-            31,
-        )
-
-        if (
-            june_end >= min_db_date
-            and june_start <= max_db_date
-        ):
-            periods.append(
-                {
-                    "label":
-                        f"Juni {year}",
-                    "start":
-                        june_start,
-                    "end":
-                        june_end,
-                }
+            p = get_reference_period(
+                month,
+                year,
             )
 
-        # December review
-        december_start = date(
-            year,
-            6,
-            1,
-        )
+            if (
+                p.end_date >= min_db_date
+                and p.start_date <= max_db_date
+            ):
 
-        december_end = date(
-            year,
-            11,
-            30,
-        )
+                label = (
+                    f"Juni {year}"
+                    if month == 6
+                    else f"December {year}"
+                )
 
-        if (
-            december_end >= min_db_date
-            and december_start <= max_db_date
-        ):
-            periods.append(
-                {
-                    "label":
-                        f"December {year}",
-                    "start":
-                        december_start,
-                    "end":
-                        december_end,
-                }
-            )
+                periods.append({
+                    "period_id": p.period_id,
+                    "label": label,
+                    "start": p.start_date,
+                    "end": p.end_date,
+                    "methodology": p.methodology,
+                    "review_month": month,
+                    "review_year": year,
+                })
 
     return sorted(
         periods,
@@ -291,15 +281,13 @@ def build_reference_periods():
     )
 
 
-reference_periods = (
-    build_reference_periods()
-)
+reference_periods = build_reference_periods()
 
-(
-    current_start,
-    current_end,
-    current_review,
-) = active_period()
+current_period = get_active_reference_period()
+
+current_start = current_period.start_date
+current_end = current_period.end_date
+current_review = current_period.review_name
 
 
 # =========================================================
@@ -344,17 +332,14 @@ elif (
     == "Tidligere referenceperiode"
 ):
 
-    current_label = (
-        f"December {current_start.year}"
-        if current_start.month == 6
-        else f"Juni {current_end.year}"
-    )
-
     historical = [
         p
         for p in reference_periods
-        if p["label"]
-        != current_label
+        if (
+            p["period_id"]
+            != current_period.period_id
+            and p["end"] < date.today()
+        )
     ]
 
     if not historical:
@@ -494,32 +479,184 @@ st.sidebar.caption(
 # PERIOD HEADER
 # =========================================================
 
+# Resolve the selected official reference period
+
+official_period = None
+period_analysis = None
+
+if period_type != "Brugerdefineret periode":
+
+    for p in reference_periods:
+
+        if (
+            p["start"] == selected_start
+            and p["end"] == selected_end
+        ):
+            official_period = get_reference_period(
+                p["review_month"],
+                p["review_year"],
+            )
+            break
+
+    if (
+        official_period is None
+        and selected_start == current_start
+        and selected_end == current_end
+    ):
+        official_period = current_period
+
+
+# Period-specific market data
+
+period_status = con.execute(
+    """
+    SELECT
+        MAX(date),
+        COUNT(DISTINCT ticker)
+    FROM daily_market
+    WHERE date BETWEEN ? AND ?
+    """,
+    [selected_start, selected_end],
+).fetchone()
+
+period_market_cutoff = period_status[0]
+period_securities = period_status[1]
+
+observed_dates = {
+    row[0]
+    for row in con.execute(
+        """
+        SELECT DISTINCT date
+        FROM daily_market
+        WHERE date BETWEEN ? AND ?
+        """,
+        [selected_start, selected_end],
+    ).fetchall()
+}
+
+expected_dates = set(
+    trading_days(
+        selected_start,
+        selected_end,
+    )
+)
+
+observed_days = len(
+    observed_dates & expected_dates
+)
+
+total_period_days = len(expected_dates)
+
+
+# Period title and metadata
+
+st.divider()
+
+st.subheader(period_label)
+
 header_cols = st.columns(4)
 
 header_cols[0].metric(
-    "Periode",
-    period_label,
+    "Referenceperiode fra",
+    selected_start.strftime("%d-%m-%Y"),
 )
 
 header_cols[1].metric(
-    "Fra → til",
-    (
-        f"{selected_start:%d-%m-%Y} "
-        f"→ {selected_end:%d-%m-%Y}"
-    ),
+    "Referenceperiode til",
+    selected_end.strftime("%d-%m-%Y"),
 )
 
 header_cols[2].metric(
-    "Seneste market-data",
-    latest_market_date.strftime(
-        "%d-%m-%Y"
+    "Seneste data i perioden",
+    (
+        period_market_cutoff.strftime("%d-%m-%Y")
+        if period_market_cutoff
+        else "Ingen data"
     ),
 )
 
 header_cols[3].metric(
-    "Aktier i OMXCPI-universet",
-    total_securities,
+    "Aktier med data i perioden",
+    period_securities,
 )
+
+
+if official_period is not None:
+
+    metadata_cols = st.columns(4)
+
+    metadata_cols[0].metric(
+        "Nasdaq-metode",
+        (
+            "2026"
+            if official_period.methodology
+            == "nasdaq_2026"
+            else "Legacy"
+        ),
+    )
+
+    metadata_cols[1].metric(
+        "Officiel referencedato",
+        official_period.reference_date.strftime(
+            "%d-%m-%Y"
+        ),
+    )
+
+    metadata_cols[2].metric(
+        "Ikrafttrædelse",
+        official_period.effective_date.strftime(
+            "%d-%m-%Y"
+        ),
+    )
+
+    metadata_cols[3].metric(
+        "Handelsdage med data",
+        f"{observed_days} / {total_period_days}",
+    )
+
+    try:
+        period_analysis = analyze_period(
+            official_period.review_month,
+            official_period.review_year,
+        )
+
+        mode_labels = {
+            "forecast":
+                "Aktiv C25-prognose",
+
+            "reconstruction":
+                "Historisk C25-rekonstruktion",
+
+            "turnover_only":
+                "Historisk omsætningsrangering",
+
+            "unavailable":
+                "C25-beregning ikke tilgængelig",
+        }
+
+        mode = period_analysis["calculation_mode"]
+
+        st.caption(
+            "Beregningsmodel: "
+            + mode_labels.get(mode, mode)
+        )
+
+        for warning in period_analysis["warnings"]:
+            st.warning(warning)
+
+    except Exception as exc:
+
+        st.error(
+            "Periodeanalysen kunne ikke beregnes: "
+            f"{type(exc).__name__}: {exc}"
+        )
+
+else:
+
+    st.caption(
+        "Brugerdefineret periode. "
+        "Nasdaqs officielle C25-metode anvendes ikke."
+    )
 
 
 # =========================================================
@@ -544,9 +681,15 @@ if is_active_period:
 
     try:
 
-        forecast = (
-            build_forecast()
-        )
+        forecast = period_analysis
+
+        if (
+            forecast is None
+            or forecast["calculation_mode"] != "forecast"
+        ):
+            raise RuntimeError(
+                "No active C25 forecast available."
+            )
 
         forecast_df = (
             forecast[
@@ -1349,6 +1492,19 @@ else:
 
 
 # =========================================================
+# HISTORICAL C25 VALIDATION
+# =========================================================
+
+if (
+    period_type == "Tidligere referenceperiode"
+    and period_analysis is not None
+):
+    render_historical_analysis(
+        period_analysis
+    )
+
+
+# =========================================================
 # RAW / HISTORICAL TURNOVER DATA
 # =========================================================
 
@@ -1497,6 +1653,60 @@ ranking[
         pd.NA,
     )
 )
+
+
+# Use the validated historical turnover model
+
+if (
+    official_period is not None
+    and period_type == "Tidligere referenceperiode"
+):
+    try:
+
+        from src.historical_turnover import (
+            build_historical_turnover,
+        )
+
+        historical_result = (
+            build_historical_turnover(
+                official_period.review_month,
+                official_period.review_year,
+            )
+        )
+
+        ranking = historical_result["table"].copy()
+
+        ranking = ranking.rename(
+            columns={
+                "turnover_rank":
+                    "raw_turnover_rank",
+
+                "observed_days":
+                    "trading_days",
+
+                "last_observation":
+                    "latest_date",
+            }
+        )
+
+        period_end_members = get_c25_members(
+            con,
+            official_period.reference_date,
+        )
+
+        ranking["current_c25"] = (
+            ranking["ticker"].isin(
+                period_end_members
+            )
+        )
+
+    except Exception as exc:
+
+        st.warning(
+            "Historisk omsætningsmodel kunne ikke "
+            "anvendes. Viser eksisterende rå ranking: "
+            f"{type(exc).__name__}: {exc}"
+        )
 
 
 # =========================================================
@@ -1674,6 +1884,17 @@ else:
 
     ranking["trend_pct"] = (
         None
+    )
+
+
+if (
+    official_period is not None
+    and period_type == "Tidligere referenceperiode"
+):
+    st.caption(
+        "Historisk gennemsnitlig daglig omsætning "
+        "beregnes over alle planlagte handelsdage "
+        "i referenceperioden."
     )
 
 
@@ -1952,6 +2173,26 @@ with raw_tab3:
         "at den gennemsnitlige daglige handelsværdi er "
         "højere i den seneste halvdel af trendperioden."
     )
+
+
+# =========================================================
+# FORECAST ARCHIVE
+# =========================================================
+
+if official_period is not None:
+
+    try:
+
+        render_forecast_archive(
+            official_period.period_id
+        )
+
+    except Exception as exc:
+
+        st.error(
+            "Prognosearkivet kunne ikke vises: "
+            f"{type(exc).__name__}: {exc}"
+        )
 
 
 # =========================================================

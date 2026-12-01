@@ -67,6 +67,25 @@ jobs:
           con.close()
           PY
 
+      - name: Archive daily OMXC25 forecast
+        id: forecast_archive
+        if: steps.c25_check.outputs.exit_code == '0'
+        continue-on-error: true
+        run: python -m src.archive_daily_forecast
+
+      - name: Report forecast archive status
+        if: always()
+        run: |
+          echo "## OMXC25 forecast archive" >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "${{ steps.c25_check.outputs.exit_code }}" != "0" ]; then
+            echo "Forecast not archived: official membership check did not pass." >> "$GITHUB_STEP_SUMMARY"
+          elif [ "${{ steps.forecast_archive.outcome }}" = "success" ]; then
+            echo "Forecast archive completed successfully." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Forecast archive failed. Check workflow logs." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Commit updated database
         run: |
           if git diff --quiet db/omxc25.duckdb; then

@@ -1,8 +1,13 @@
+from src.c25_membership import get_membership_context
 import pandas as pd
 
 from src.db import connect, init
-from src.reference_period import active_period
-
+from src.reference_period import (
+    active_period,
+    get_active_reference_period,
+    get_reference_period,
+)
+from src.trading_calendar import remaining_trading_days
 
 CUTOFF_RANK = 25
 DISPLAY_FROM = 20
@@ -19,21 +24,52 @@ SCENARIO_MULTIPLIERS = [
 # HELPERS
 # =========================================================
 
-def latest_free_float_date(con):
+
+
+def latest_free_float_date(con, as_of=None):
+    """
+    Return the latest usable free-float snapshot
+    on or before the selected date.
+    """
+
+    conditions = ""
+    params = []
+
+    if as_of is not None:
+        conditions = "WHERE as_of_date <= ?"
+        params.append(as_of)
+
     row = con.execute(
-        """
-        SELECT MAX(as_of_date)
+        f"""
+        SELECT as_of_date
         FROM free_float_snapshot
-        """
+
+        {conditions}
+
+        GROUP BY as_of_date
+
+        HAVING COUNT(*) FILTER (
+            WHERE top35_eligible = TRUE
+        ) = 35
+
+        AND COUNT(*) FILTER (
+            WHERE top35_eligible = TRUE
+              AND free_float_market_cap > 0
+        ) = 35
+
+        ORDER BY as_of_date DESC
+        LIMIT 1
+        """,
+        params,
     ).fetchone()
 
     if row is None or row[0] is None:
         raise RuntimeError(
-            "No free_float_snapshot found."
+            "No usable free_float_snapshot "
+            "found for the selected date."
         )
 
     return row[0]
-
 
 def latest_market_date(
     con,
@@ -84,16 +120,10 @@ def remaining_business_days(
     cutoff,
     end,
 ):
-    if cutoff >= end:
-        return 0
-
-    future = pd.bdate_range(
-        start=cutoff
-        + pd.Timedelta(days=1),
-        end=end,
+    return remaining_trading_days(
+        cutoff,
+        end,
     )
-
-    return len(future)
 
 
 # =========================================================
@@ -693,24 +723,46 @@ def print_scenarios(
 # MAIN
 # =========================================================
 
-def build_forecast():
+
+
+def build_forecast(review_month=None, review_year=None):
     """
-    Build the complete OMXC25 cutoff forecast for use
-    by the dashboard and other modules.
+    Build the OMXC25 cutoff forecast for the active
+    or an explicitly selected reference period.
     """
 
     init()
 
-    start, end, review = active_period()
+    if review_month is None and review_year is None:
+        period = get_active_reference_period()
+
+    elif review_month is not None and review_year is not None:
+        period = get_reference_period(
+            review_month,
+            review_year,
+        )
+
+    else:
+        raise ValueError(
+            "Specify both review_month and review_year."
+        )
+
+    start = period.start_date
+    end = period.end_date
+    review = period.review_name
+
     con = connect()
 
     try:
-        ff_date = latest_free_float_date(con)
-
         cutoff = latest_market_date(
             con,
             start,
             end,
+        )
+
+        ff_date = latest_free_float_date(
+            con,
+            as_of=cutoff,
         )
 
         elapsed_days = observed_market_days(
@@ -730,6 +782,20 @@ def build_forecast():
             cutoff,
             ff_date,
             elapsed_days,
+        )
+
+        membership = get_membership_context(
+            con,
+            period,
+        )
+
+        if len(membership["baseline_members"]) != 25:
+            raise RuntimeError(
+                "Incomplete C25 membership history."
+            )
+
+        df["current_c25"] = df["ticker"].isin(
+            membership["baseline_members"]
         )
 
         df = add_projection(
@@ -854,6 +920,16 @@ def build_forecast():
 
         return {
             "review": review,
+            "period_id": period.period_id,
+            "membership_date": membership["baseline_date"],
+            "baseline_members": membership["baseline_members"],
+            "actual_members": membership["actual_members"],
+            "actual_entrants": membership["actual_entrants"],
+            "actual_exits": membership["actual_exits"],
+            "review_completed": membership["review_completed"],
+            "methodology": period.methodology,
+            "reference_date": period.reference_date,
+            "effective_date": period.effective_date,
             "reference_start": start,
             "reference_end": end,
             "market_cutoff": cutoff,
@@ -898,147 +974,63 @@ def build_forecast():
         
 def main():
 
-    init()
+    from src.period_analysis import analyze_period
 
-    start, end, review = (
-        active_period()
-    )
+    forecast = analyze_period()
 
-    con = connect()
+    if forecast["calculation_mode"] != "forecast":
 
-    ff_date = (
-        latest_free_float_date(
-            con
+        for warning in forecast.get("warnings", []):
+            print("WARNING:", warning)
+
+        raise RuntimeError(
+            "No active C25 forecast available."
         )
-    )
 
-    cutoff = latest_market_date(
-        con,
-        start,
-        end,
-    )
+    start = forecast["reference_start"]
+    end = forecast["reference_end"]
+    review = forecast["review"]
 
-    elapsed_days = (
-        observed_market_days(
-            con,
-            start,
-            cutoff,
-        )
-    )
+    ff_date = forecast["free_float_date"]
+    cutoff = forecast["market_cutoff"]
 
-    remaining_days = (
-        remaining_business_days(
-            cutoff,
-            end,
-        )
-    )
+    elapsed_days = forecast["elapsed_days"]
+    remaining_days = forecast["remaining_days"]
 
-    df = build_current_table(
-        con,
-        start,
-        cutoff,
-        ff_date,
-        elapsed_days,
-    )
+    df = forecast["table"].copy()
 
-    df = add_projection(
-        df,
-        remaining_days,
-    )
+    current_cutoff = {
+        "ticker":
+            forecast["current_cutoff_ticker"],
+    }
 
-    df = add_required_run_rate(
-        df,
-        remaining_days,
-    )
+    current_first_out = {
+        "ticker":
+            forecast["current_first_out_ticker"],
+    }
 
-    df["prediction_status"] = (
-        df.apply(
-            prediction_status,
-            axis=1,
-        )
-    )
+    projected_cutoff = {
+        "ticker":
+            forecast["projected_cutoff_ticker"],
+        "projected_total_turnover":
+            forecast["projected_cutoff_turnover"],
+    }
 
-    projected_sorted = (
-        df.sort_values(
-            [
-                "projected_total_turnover",
-                "ticker",
-            ],
-            ascending=[
-                False,
-                True,
-            ],
-        )
-        .reset_index(
-            drop=True
-        )
-    )
+    projected_first_out = {
+        "ticker":
+            forecast["projected_first_out_ticker"],
+    }
 
-    current_sorted = (
-        df.sort_values(
-            [
-                "accumulated_turnover",
-                "ticker",
-            ],
-            ascending=[
-                False,
-                True,
-            ],
-        )
-        .reset_index(
-            drop=True
-        )
-    )
+    current_margin = forecast["current_margin"]
+    projected_margin = forecast["projected_margin"]
 
-    projected_cutoff = (
-        projected_sorted.iloc[
-            CUTOFF_RANK - 1
-        ]
-    )
+    print("Period ID:", forecast["period_id"])
+    print("Methodology:", forecast["methodology"])
+    print("Reference date:", forecast["reference_date"])
+    print("Effective date:", forecast["effective_date"])
 
-    projected_first_out = (
-        projected_sorted.iloc[
-            CUTOFF_RANK
-        ]
-    )
-
-    current_cutoff = (
-        current_sorted.iloc[
-            CUTOFF_RANK - 1
-        ]
-    )
-
-    current_first_out = (
-        current_sorted.iloc[
-            CUTOFF_RANK
-        ]
-    )
-
-    current_margin = (
-        float(
-            current_cutoff[
-                "accumulated_turnover"
-            ]
-        )
-        - float(
-            current_first_out[
-                "accumulated_turnover"
-            ]
-        )
-    )
-
-    projected_margin = (
-        float(
-            projected_cutoff[
-                "projected_total_turnover"
-            ]
-        )
-        - float(
-            projected_first_out[
-                "projected_total_turnover"
-            ]
-        )
-    )
+    for warning in forecast.get("warnings", []):
+        print("WARNING:", warning)
 
     # =====================================================
     # HEADER
@@ -1277,7 +1269,6 @@ def main():
         remaining_days,
     )
 
-    con.close()
 
 
 if __name__ == "__main__":
