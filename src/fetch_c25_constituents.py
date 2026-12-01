@@ -135,64 +135,54 @@ def get_expected_c25():
 
 
 def main():
-    init()
-    con = connect()
 
-    before = con.execute(
-        """
-        SELECT COUNT(*)
-        FROM free_float_source_events
-        """
-    ).fetchone()[0]
-
-    print("FREE FLOAT SOURCE COLLECTOR")
+    print("OFFICIAL OMXC25 CONSTITUENT CHECK")
     print("=" * 72)
-    print(f"Existing raw source events: {before}")
-    print()
 
-    nasdaq_events = collect_events()
+    try:
+        official_df, url = download_official_c25()
 
-    saved = 0
-
-    for event in nasdaq_events:
-        published = None
-
-        if event.get("pub_date"):
-            published = parsedate_to_datetime(
-                event["pub_date"]
-            ).date()
-
-        save_event(
-            con,
-            ticker=event["ticker"],
-            event_date=published,
-            published_date=published,
-            event_type=event["event_type"],
-            title=event["title"],
-            source_type="nasdaq_news",
-            source_url=event["link"],
-            source_id=event["guid"],
-            raw_text=event.get("raw_text"),
-            status="RAW",
-            confidence=1.0,
+        official = set(
+            official_df["Security Symbol"]
         )
 
-        saved += 1
+        expected = get_expected_c25()
 
-    after = con.execute(
-        """
-        SELECT COUNT(*)
-        FROM free_float_source_events
-        """
-    ).fetchone()[0]
+        print("Source:", url)
+        print("Official securities:", len(official))
+        print("Local securities:", len(expected))
 
-    print(f"Nasdaq matched events:    {len(nasdaq_events)}")
-    print(f"Nasdaq events processed:  {saved}")
-    print(f"Events before:            {before}")
-    print(f"Events after:             {after}")
-    print(f"New database events:      {after - before}")
+        if len(official) != 25:
+            print("ERROR: Invalid official component count.")
+            return 3
 
-    con.close()
+        added = official - expected
+        removed = expected - official
+
+        print()
+        print("Official OMXC25 members:")
+
+        for ticker in sorted(official):
+            print("  ", ticker)
+
+        print()
+        print("Added:", ", ".join(sorted(added)) or "None")
+        print("Removed:", ", ".join(sorted(removed)) or "None")
+
+        if added or removed:
+            print("WARNING: OMXC25 membership differs.")
+            return 2
+
+        print("SUCCESS: Official OMXC25 membership matches.")
+        return 0
+
+    except Exception as exc:
+        print(
+            f"ERROR: {type(exc).__name__}: {exc}",
+            file=sys.stderr,
+        )
+        return 1
+
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
