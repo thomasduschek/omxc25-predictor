@@ -111,6 +111,35 @@ identitet og klasse, ikke størrelsen på en beholdning:
   og vurdering af dækning; GLEIF/ANNA's ISIN–LEI-kobling kan afprøves til at afgrænse
   kandidater og må ikke erstatte klasse- og kildekontrollen.
 
+## Dækningsaudit for hele universet (rapport, ikke konfiguration)
+
+[Kontrolarket](oam-issuer-coverage-2026-12-04.csv) sammenholder universets
+115 værdipapirer med [GLEIF/ANNA's ISIN–LEI-fil](https://www.gleif.org/en/lei-data/lei-mapping/download-isin-to-lei-relationship-files)
+fra 3. december 2026, GLEIF's LEI-registreringsdata og udstederlisten i OAM.
+Kun registreringsmyndighed RA000170 (dansk CVR), aktiv LEI-status og nøjagtigt
+CVR-match giver status `cvr_match_issuer_only`. Ticker og navn er ikke brugt
+til at acceptere koblingen. Af 115 værdipapirer havde 113 en entydig LEI;
+102 matchede et dansk OAM-CVR med aktiv LEI, fordelt på 97 udstedere.
+To yderligere OAM-CVR-match havde udløbet LEI, ni blev ikke matchet via dansk
+CVR, og to manglede ISIN–LEI-match. Kontrollens status handler om udstederen;
+den siger intet om, hvilken klasse en indberettet beholdning tilhører.
+
+En søgning på de 97 udstedere i fire delgrupper (20. november–4. december)
+fandt 66 forskellige meddelelser fordelt på 32 udstedere. Det var en
+dækningsmåling af metadata, ikke en validering af 66 beholdningstal.
+Det foreløbige 14-dages overlap dækker den længste registreringsforsinkelse
+i syv-udstederprøven over 90 dage: 11 dage og ca. 2 timer og 51 minutter.
+Den daglige drift er ikke prøvet i GitHub Actions. Før rapportering med det
+brede sæt skal de resterende kilder og aktieklasser gennemgås. Der er stadig
+ingen automatisk indlæsning eller faktorændring.
+
+I den isolerede databasekopi matcher ROCK A og B's antal de separat
+offentliggjorte septembertal i Nasdaq-snapshot pr. 1. december. Den
+3. december havde alle rækker fra rang 30 til 40 samme-dags kurser og ingen
+markering som gamle. Rang 35 (ALMB) lå 650 mio. over rang 36 (SCHO) i modellens
+opgjorte markedsværdi efter free float. Valutaforudsætningen og de usikre
+faktorer er stadig særskilte datakvalitetspunkter; dato og rang validerer dem ikke.
+
 Kilde: https://www.techinfo.dfsa.dk/web-service-specifications/public-api
 
 ## Supplerende ejerafklaring: DSV og NOVO B
