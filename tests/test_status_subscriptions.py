@@ -30,7 +30,8 @@ def test_dashboard_signup_has_both_frequencies_and_produces_confirmation(setting
         return email, "T" * 43
 
     monkeypatch.setattr(dashboard, "request_confirmation", signup)
-    monkeypatch.setattr(dashboard, "smtp_send", lambda s,b,**k: captured.append((s,b,k)))
+    monkeypatch.setattr(dashboard, "validate_configuration", lambda env: "resend")
+    monkeypatch.setattr(dashboard, "send_mail", lambda s,b,**k: captured.append((s,b,k)))
     at = AppTest.from_string("from src.dashboard_status_subscriptions import render_subscriptions\nrender_subscriptions()").run()
     assert not at.exception
     assert at.sidebar.radio[0].options == ["Ugentlig", "Daglig"]

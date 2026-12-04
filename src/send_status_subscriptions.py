@@ -9,12 +9,13 @@ import sys
 import duckdb
 import psycopg
 
-from src.company_status_email import COPENHAGEN, build_report, send_day, smtp_send
+from src.company_status_email import COPENHAGEN, build_report, send_day
+from src.status_mail_transport import send_mail, validate_configuration
 from src.db import DB_PATH
 from src.status_subscriptions import active, base_url, finish, reserve, signature_for, unsubscribe_link
 
 
-def dispatch(con, day, *, send=False, transport=smtp_send):
+def dispatch(con, day, *, send=False, transport=send_mail):
     due, accepted, uncertain = 0, 0, 0
     reports = {}
     subscriptions = active()
@@ -64,16 +65,14 @@ def main():
         if args.send:
             base_url()
             signature_for("test-configuration")
-            mandatory = ("STATUS_SMTP_HOST", "STATUS_SMTP_USER", "STATUS_SMTP_PASSWORD", "STATUS_MAIL_FROM")
-            if not all(os.environ.get(k) for k in mandatory):
-                raise ValueError("Mailopsætning mangler.")
+            validate_configuration(os.environ)
         day = datetime.now(COPENHAGEN).date()
         if not send_day(day, "daily"):
             print("Ingen handel i dag; der sendes ikke.")
             return 0
         with duckdb.connect(str(args.db), read_only=True) as db:
             due, accepted, uncertain = dispatch(db, day, send=args.send)
-        print(f"Forfalder: {due}. Accepteret af SMTP: {accepted}. Usikre: {uncertain}.")
+        print(f"Forfalder: {due}. Accepteret af mailudbyderen: {accepted}. Usikre: {uncertain}.")
         return int(bool(uncertain))
     except (duckdb.Error, psycopg.Error, ValueError, OSError) as exc:
         # Never include PII, links, or DSNs in GitHub logs.

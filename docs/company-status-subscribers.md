@@ -19,7 +19,11 @@ frekvens og modtager. Anvend ikke begge workflowforslag.
    krypteret, verificeret forbindelse efter leverandørens anvisninger.
    Initialisér separate abonnementstabeller med
    `python -m src.status_subscriptions --init-db` med test-DSN først.
-2. Vælg en godkendt SMTP-afsender. Del ikke mail- eller DB-adgang i chat.
+2. Vælg en godkendt mailafsender. **Resend over HTTPS** fungerer også med
+   Render Free, der blokerer klassiske SMTP-porte. Verificér et særskilt
+   afsenderunderdomæne; behold DNS for hoveddomænets almindelige mail.
+   Brug kun de præcise DKIM- og returadresseposter, som Resend viser.
+   Del ikke mail- eller DB-adgang i chat.
    Sæt mailnøgler i Render og GitHub Secrets. Brug samme lange, tilfældige
    signeringsnøgle begge steder. Del aldrig nøglen med abonnenter.
 3. I **Render**: Sæt `C25_SUBSCRIPTIONS_DB`, `C25_SUBSCRIPTIONS_URL`
@@ -41,7 +45,7 @@ frekvens og modtager. Anvend ikke begge workflowforslag.
 antal forfaldne rapporter. Det læser kursdatabasen read-only og
 rydder op i udløbne abonnementsdata, men reserverer ingen leverancer.
 Den planlagte kørsel reserverer én leverance pr. abonnent og dag/uge.
-En uafklaret SMTP-afsendelse gentages ikke automatisk. Ved pause for
+En uafklaret afsendelse gentages ikke automatisk. Ved pause for
 statusudsendelser, slå GitHub-variablen fra og behold gerne Render-formularen
 åben, så eksisterende modtagere stadig kan afmelde.
 

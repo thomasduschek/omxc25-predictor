@@ -5,7 +5,7 @@ import smtplib
 import psycopg
 import streamlit as st
 
-from src.company_status_email import smtp_send
+from src.status_mail_transport import send_mail, validate_configuration
 from src.db import DB_PATH
 import duckdb
 from src.status_subscriptions import confirm, link, request_confirmation, unsubscribe
@@ -65,6 +65,7 @@ def render_subscriptions():
             if not st.form_submit_button("Send bekræftelseslink"):
                 return
         try:
+            validate_configuration(os.environ)
             requested = request_confirmation(email, ticker, frequency)
             if requested:
                 recipient, token = requested
@@ -72,7 +73,7 @@ def render_subscriptions():
                 body = (f"Bekræft {cadence} C25-status for {ticker}:\n\n"
                         f"{link(CONFIRM, token)}\n\nLinket udløber efter 24 timer. "
                         "Hvis du ikke har bedt om dette, kan du ignorere mailen.")
-                smtp_send("Bekræft din C25-statusmail", body, recipient_email=recipient)
+                send_mail("Bekræft din C25-statusmail", body, recipient_email=recipient)
         except (psycopg.Error, smtplib.SMTPException, OSError):
             st.error("Mail kunne ikke bekræftes af afsenderen. Prøv igen senere.")
         except ValueError:
