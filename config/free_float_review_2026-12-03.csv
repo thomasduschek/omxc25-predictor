@@ -1,0 +1,9 @@
+ticker,factor,scenario,quality,reason
+ALMB,0.49,base,preliminary,Approximate major-holder percentage plus disclosed treasury balance
+ALMB,0.48,lower,scenario,Sensitivity to owner denominator and whole-percent rounding
+SCHO,0.45,base,source_based,Two strategic owners and most recent disclosed treasury balance
+CHEMM,0.94,base,mixed_dates,Treasury plus disclosed board and CEO balances from different dates
+ROCK A,0.54,base,scenario,Approximate strategic A holdings inferred from rounded 2025 voting and capital data
+NOVO B,0.93,base,mixed_dates,B-share denominator with Novo Holdings B stake and disclosed B treasury shares
+DSV,0.91,base,preliminary,Agility Global listed corporate holding treated as strategic plus treasury
+DSV,0.99,dsv_only_treasury,scenario,Alternative omits Agility until treatment of the hedged block is verified
