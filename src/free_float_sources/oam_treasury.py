@@ -6,6 +6,7 @@ import csv
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from html.parser import HTMLParser
 import json
 from pathlib import Path
 import re
@@ -20,7 +21,7 @@ BASE = "https://api.finanstilsynet.dk/ESAP_PublicAPI/v1"
 ALLOWED = {"api.finanstilsynet.dk", "saesappublicprd.blob.core.windows.net"}
 PAGE_SIZE = 100
 MAX_PAGES = 10
-MAX_PDFS = 6
+MAX_DOCUMENTS = 6
 MAX_BYTES = 8 * 1024 * 1024
 NUMBER = r"(?:[0-9]{1,3}(?:[., ][0-9]{3})+|[0-9]+)"
 TOTAL = re.compile(
@@ -132,23 +133,62 @@ def details(msg_id):
             key = element.get("key", {}).get("name")
             if value.get("type") == "text":
                 vals[section["heading"], key] = value["value"]
-            elif value.get("type") == "link" and urlsplit(value["url"]).path.lower().endswith(".pdf"):
+            elif value.get("type") == "link" and urlsplit(value["url"]).path.lower().endswith((".pdf", ".html", ".htm")):
                 links.add(safe_url(value["url"]))
     if vals.get(("Indberetning", "Meddelelses-ID")) != msg_id:
         raise ValueError("OAM detail id does not match search row")
     return vals, sorted(links)
 
 
-def pdf_payload(raw):
-    # Some attachments in OAM retain a short multipart content header.
-    if raw.startswith(b"%PDF-"):
+def attachment_body(raw, mime):
+    """Unwrap the short form-data header used by some OAM attachments."""
+    if not raw.startswith(b"Content-Disposition:"):
         return raw
     header, sep, body = raw.partition(b"\r\n\r\n")
-    if (sep and len(header) <= 1024 and header.startswith(b"Content-Disposition:")
-            and re.search(br"(?im)^Content-Type:\s*application/pdf\s*$", header)
-            and body.startswith(b"%PDF-")):
+    pattern = br"(?im)^Content-Type:[ \t]*" + re.escape(mime) + br"[ \t]*\r?$"
+    if not sep or len(header) > 1024 or not re.search(pattern, header):
+        raise ValueError("Unexpected OAM attachment content type")
+    return body
+
+
+def pdf_payload(raw):
+    body = attachment_body(raw, b"application/pdf")
+    if body.startswith(b"%PDF-"):
         return body
     raise ValueError("OAM attachment is not a PDF")
+
+
+class AnnouncementText(HTMLParser):
+    """Read plain text only; never render markup or load external resources."""
+
+    SKIP = {"head", "script", "style", "template", "noscript", "svg"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts = []
+        self.skip = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.SKIP:
+            self.skip.append(tag)
+
+    def handle_endtag(self, tag):
+        if self.skip and self.skip[-1] == tag:
+            self.skip.pop()
+
+    def handle_data(self, data):
+        if not self.skip:
+            self.parts.append(data)
+
+
+def html_payload_text(raw):
+    body = attachment_body(raw, b"text/html").decode("utf-8-sig")
+    if not re.match(r"\s*<(?:!doctype\s+html|html|head|body|p|div|h[1-6]|table)\b", body, re.I):
+        raise ValueError("OAM attachment is not supported HTML")
+    parser = AnnouncementText()
+    parser.feed(body)
+    parser.close()
+    return " ".join(parser.parts)
 
 
 def pdf_text(link):
@@ -156,6 +196,15 @@ def pdf_text(link):
     run = subprocess.run(["pdftotext", "-layout", "-", "-"], input=pdf, capture_output=True,
                          check=True, timeout=15)
     return run.stdout.decode("utf-8")
+
+
+def document_text(link):
+    path = urlsplit(safe_url(link)).path.lower()
+    if path.endswith(".pdf"):
+        return pdf_text(link)
+    if path.endswith((".html", ".htm")):
+        return html_payload_text(get_bytes(link))
+    raise ValueError("Unsupported OAM attachment format")
 
 
 def inspect(row, issuers):
@@ -180,13 +229,13 @@ def inspect(row, issuers):
             result["status"] = "SHARE_CLASS_REVIEW"
             return result
         if not links:
-            result["status"] = "NO_PDF"
+            result["status"] = "NO_SUPPORTED_DOCUMENT"
             return result
-        if len(links) > MAX_PDFS:
+        if len(links) > MAX_DOCUMENTS:
             raise ValueError("Too many attachments; manual review required")
         found = set()
         for link in links:
-            text = pdf_text(link)
+            text = document_text(link)
             values = parse_totals(text)
             if values:
                 if CLASS.search(" ".join(text.split())):

@@ -98,6 +98,48 @@ class OAMTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             oam.pdf_payload(b"<html>not a PDF</html>" + pdf)
 
+    def test_html_report_fragment_and_wrapped_pdf_are_both_candidates(self):
+        html = (b'<p>Issuer holds a total of <strong>2,863,592</strong> treasury shares'
+                b' corresponding to 11.45%.</p>')
+        wrapper = b'Content-Disposition: form-data; name="a.html"\r\nContent-Type: text/html\r\n\r\n'
+        pdf_url = oam.BASE + "/filing.pdf"
+        html_url = oam.BASE + "/filing.html?public=true"
+        row = {"id": "123", "IssuerColumn": "Test", "HeadlineColumn": "Test",
+               "PublicationDateColumn": "25-11-2026 13:00:00",
+               "RegistrationDateColumn": "25-11-2026 13:00:00"}
+        keys = {("Udsteder", "CVR-nr."): "DK-1", ("Indberetning", "Type"): "Egne aktier"}
+        with patch.object(oam, "details", return_value=(keys, [html_url, pdf_url])), \
+                patch.object(oam, "get_bytes", return_value=wrapper + html), \
+                patch.object(oam, "pdf_text", return_value="Issuer holds a total of 2,863,592 treasury shares."):
+            result = oam.inspect(row, {"DK-1": ("TEST",)})
+        self.assertEqual((result["status"], result["total_shares_held"], result["reported_pct"]),
+                         ("CANDIDATE", 2863592, "11.45"))
+        self.assertEqual(result["used_documents"], [html_url, pdf_url])
+
+    def test_html_scripts_and_head_are_not_scanned(self):
+        raw = (b'<html><head><title>Issuer holds a total of 30 own shares</title></head>'
+               b'<body><script>Issuer holds a total of 40 own shares</script>'
+               b'<template>Issuer holds a total of 60 own shares</template>'
+               b'<p>Issuer holds a total of 50 own shares.</p></body></html>')
+        self.assertEqual(oam.parse_totals(oam.html_payload_text(raw)), {(50, None)})
+
+    def test_wrong_mime_and_non_html_are_not_parsed(self):
+        for raw in [b'%PDF-1.6',
+                    b'Content-Disposition: form-data\r\nContent-Type: application/pdf\r\n\r\n<p>A</p>']:
+            with self.assertRaises(ValueError):
+                oam.html_payload_text(raw)
+
+    def test_details_accepts_html_and_pdf_without_fetching_external_content(self):
+        html, pdf = oam.BASE + "/doc.HTML?x=1", oam.BASE + "/doc.pdf"
+        payload = {"sections": [{"heading": "Indberetning", "elements": [
+            {"key": {"name": "Meddelelses-ID"}, "value": {"type": "text", "value": "123"}},
+            *[{"key": {"name": "Dokument(er)"}, "value": {"type": "link", "url": url}}
+              for url in (html, pdf, oam.BASE + "/unsupported.docx")],
+        ]}]}
+        with patch.object(oam, "api", return_value=payload):
+            _, links = oam.details("123")
+        self.assertEqual(links, [html, pdf])
+
     def test_impossible_pct_is_rejected(self):
         with self.assertRaises(ValueError):
             oam.parse_totals("It holds a total of 500 own shares corresponding to 101%.")

@@ -37,7 +37,9 @@ er ikke godkendte produktionsfaktorer eller officielle Nasdaq-faktorer.
 - Historisk stikprøve til 10. oktober fangede ChemoMetec (400000609):
   239.950; offentliggjort 2. oktober og registreret 7. oktober.
   Der lå ingen ChemoMetec-baseline i denne tabel. En Schouw-meddelelse
-  uden PDF blev markeret som NO_PDF i stedet for at bruge en ældre kandidat.
+  med HTML frem for PDF kan nu læses via samme rapporttrin. Alle ni tidligere
+  markeringer uden PDF i 90-dagesprøven indeholdt HTML med et eksplicit
+  beholdningstal. For uge 45 var det 2.863.592 (11,45 %), jf. [selskabsmeddelelsen](https://www.globenewswire.com/news-release/2026/11/09/3398474/0/en/schouw-co-share-buy-back-programme-week-45-2026.html).
 - Med de foreløbige scenarieværdier på snapshot fra 3. december flytter
   ChemoMetec ind i Top 35 på bekostning af ROCKWOOL A. Prognosen for juni
   2027 viser stadig ingen ind- eller udtrædelser; AMBU B er fortsat på
