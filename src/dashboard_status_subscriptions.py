@@ -29,6 +29,10 @@ def render_subscriptions():
         st.title("Statusmail")
         token = params[key]
         confirmation = key == CONFIRM
+        if not confirmation and _stage_recipient():
+            # The first staging messages attached a literal newline marker to the URL.
+            # Remove only that exact suffix; unsubscribe() still verifies the full HMAC.
+            token = token.removesuffix(r"\n")
         action = "Bekræft tilmelding eller ændring" if confirmation else "Bekræft afmelding"
         st.write("Klik nedenfor for at gennemføre. Intet ændres, blot fordi linket er åbnet.")
         if st.button(action, type="primary"):
@@ -146,9 +150,9 @@ def _stage_send(recipient, report):
     slot = _STAGE_WEEK_SLOT if frequency == "weekly" else _STAGE_DAY_SLOT
     validate_configuration(os.environ)
     body += (
-        "\\nEngangstest fra Predictorens testside. Faste udsendelser er ikke slået til.\\n"
-        "Ændr frekvens ved at vælge samme aktie og mailadresse på Predictoren og bekræfte igen.\\n"
-        f"Afmeld: {unsubscribe_link(sub_id)}\\n"
+        "\nEngangstest fra Predictorens testside. Faste udsendelser er ikke slået til.\n"
+        "Ændr frekvens ved at vælge samme aktie og mailadresse på Predictoren og bekræfte igen.\n"
+        f"Afmeld: {unsubscribe_link(sub_id)}\n"
     )
     if not reserve(sub_id, slot, frequency):
         return "already_reserved"
