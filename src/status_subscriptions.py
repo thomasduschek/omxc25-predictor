@@ -1,5 +1,6 @@
 """Access subscriptions in a separate PostgreSQL database (never in market data)."""
 import argparse
+from contextlib import contextmanager
 from email.headerregistry import Address
 import hashlib
 import hmac
@@ -37,11 +38,16 @@ CREATE TABLE IF NOT EXISTS status_deliveries (
 TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 
 
+@contextmanager
 def connection():
     uri = os.environ.get("C25_SUBSCRIPTIONS_DB", "")
     if not uri:
         raise ValueError("Abonnementsdatabase er ikke konfigureret.")
-    return psycopg.connect(uri, connect_timeout=7, options="-c statement_timeout=7000")
+    # Apply the timeout inside the transaction so pooled endpoints do not
+    # have to accept a libpq startup options parameter.
+    with psycopg.connect(uri, connect_timeout=7) as conn:
+        conn.execute("SET LOCAL statement_timeout = '7s'")
+        yield conn
 
 
 def normalize_email(value):
@@ -177,8 +183,36 @@ def finish(sub_id, slot, accepted):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--init-db", action="store_true", required=True)
-    parser.parse_args()
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--init-db", action="store_true")
+    mode.add_argument("--check-db", action="store_true")
+    args = parser.parse_args()
+    if args.check_db:
+        try:
+            with connection() as conn:
+                row = conn.execute(
+                    "SELECT current_setting('statement_timeout'), "
+                    "has_table_privilege(current_user, 'status_pending', 'SELECT,INSERT,UPDATE,DELETE')"
+                ).fetchone()
+            if row != ("7s", True):
+                parser.exit(1, "Statusmail DB check: unexpected timeout or grants.\n")
+        except (ValueError, psycopg.Error) as exc:
+            err = str(exc).casefold()
+            category = next((name for value, name in (
+                ("resolve host", "dns"),
+                ("certificate", "tls"),
+                ("channel binding", "channel-binding"),
+                ("password authentication", "authentication"),
+                ("timed out", "network-timeout"),
+                ("timeout expired", "network-timeout"),
+                ("unsupported startup parameter", "startup-parameter"),
+                ("connection refused", "connection-refused"),
+                ("does not exist", "missing-schema"),
+                ("permission denied", "permissions"),
+            ) if value in err), "unclassified")
+            parser.exit(1, f"Statusmail DB check: {type(exc).__name__} ({category}).\n")
+        print("Statusmail DB check: OK (TLS connection, timeout, staging grants).")
+        return
     with connection() as conn:
         conn.execute(SCHEMA)
     print("Abonnementstabeller klar.")
