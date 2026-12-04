@@ -64,6 +64,12 @@ def render_subscriptions():
             st.caption("Du får først statusmails, når du har bekræftet. Du kan afmelde fra hver statusmail.")
             if not st.form_submit_button("Send bekræftelseslink"):
                 return
+        test_recipient = os.environ.get("C25_SUBSCRIPTIONS_TEST_RECIPIENT", "").strip().lower()
+        if os.environ.get("C25_SUBSCRIPTIONS_STAGE") == "true" and (
+            not test_recipient or email.strip().lower() != test_recipient
+        ):
+            st.info("Denne testside sender kun til den godkendte testadresse.")
+            return
         try:
             validate_configuration(os.environ)
             requested = request_confirmation(email, ticker, frequency)
