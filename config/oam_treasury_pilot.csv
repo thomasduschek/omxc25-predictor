@@ -1,5 +1,8 @@
-issuer_id,name,tickers
-DK-77333517,Alm. Brand A/S,ALMB
-DK-63965812,Schouw & Co.,SCHO
-DK-19828131,ChemoMetec A/S,CHEMM
-DK-54879415,ROCKWOOL A/S,ROCK A|ROCK B
+issuer_id,name,tickers,require_share_class_review
+DK-77333517,Alm. Brand A/S,ALMB,false
+DK-63965812,Schouw & Co.,SCHO,false
+DK-19828131,ChemoMetec A/S,CHEMM,false
+DK-54879415,ROCKWOOL A/S,ROCK A|ROCK B,true
+DK-58233528,DSV A/S,DSV,false
+DK-24256790,Novo Nordisk A/S,NOVO B,true
+DK-56759913,H. Lundbeck A/S,HLUN A|HLUN B,true

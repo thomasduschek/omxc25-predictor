@@ -15,9 +15,10 @@ python -m pytest -q
 ```
 
 OAM-scanneren bruger den offentlige Finanstilsynet-API uden login. Den scanner
-fire verificerede udstedere og standardmæssigt 14 dage bagud. Den gemmer både
+syv udstedere med kontrollerede CVR-match og standardmæssigt 14 dage bagud. Den gemmer både
 offentliggørelses- og registreringstidspunkt, og søgeresultater deduplikeres
-på OAM-ID. Søgefejl eller ufuldstændig paginering stopper kørslen. Afvigende,
+på OAM-ID. Ved historisk kørsel medtages kun meddelelser registreret senest
+på den angivne dato (dansk lokal dato). Søgefejl eller ufuldstændig paginering stopper kørslen. Afvigende,
 manglende eller uklassificerede bilag, samt alle aktieklassekonflikter, sættes
 til gennemgang. En kandidatrække er et dokumentfund, ikke et godkendt input.
 OAM-datoen må ikke bruges som beholdningsdato uden en selvstændig kontrol.
@@ -68,6 +69,47 @@ er ikke godkendte produktionsfaktorer eller officielle Nasdaq-faktorer.
    hovedaktionær, nyere insiderbeholdninger for ChemoMetec samt valuta-
    og kvalitetskontrol. Render-synkronisering, domæne og notifikationer
    er særskilte spor og ændres ikke af denne pakke.
+
+## Udvidet rapportpilot, 4. december 2026
+
+Seks ekstra ticker/ISIN-opslag er krydstjekket med udstedernes OAM-CVR og
+primærkilder (ROCKWOOL var allerede i pilotkonfigurationen). Det fastlægger
+identitet og klasse, ikke størrelsen på en beholdning:
+
+| OAM-CVR | Ticker/ISIN | Behandling |
+| --- | --- | --- |
+| DK-58233528 | DSV / DK0060079531 | [Kapital, ISIN og CVR](https://investor.dsv.com/news-releases/news-release-details/dsv-620-dsv-raise-dkk-50-billion-private-equity-placement). Beholdningstallet står før den nominelle værdi pr. aktie. |
+| DK-24256790 | NOVO B / DK0062498333 | [Udstederens ISIN](https://www.novonordisk.com/investors/stock-information.html) og [CVR](https://annualreport.novonordisk.com/2024/services/legal.html). Udstederen har også A-aktier. En enkelt noteret klasse gør ikke indberetningen entydig. |
+| DK-54879415 | ROCK A / DK0063855085; ROCK B / DK0063855168 | [Nasdaq ISIN-meddelelse](https://view.news.eu.nasdaq.com/view?id=b2936b85e3a225542ebefcd3680371938&lang=en) og [CVR](https://www.rockwool.com/group/privacy-statement/). Begge klasser kontrolleres særskilt. |
+| DK-56759913 | HLUN A / DK0061804697; HLUN B / DK0061804770 | [Udstederens noteringsdokument med CVR og ISIN](https://www.lundbeck.com/content/dam/lundbeck-com/masters/global-site/global-site/investors/2022/05-may/Listing_Document_H_Lundbeck_Share_Split_20_05_2022.PDF). Begge klasser kontrolleres særskilt. |
+
+- Live 14-dages rapporten med read-only baseline gav otte meddelelser:
+  seks kandidater og to til aktieklassekontrol. SHA-256 for DuckDB-filen var
+  uændret før og efter. Lokalt bestod alle 39 tests. Workflowforslagets YAML
+  og shell-trin er testet lokalt med normal og fejlende scanner; GitHub Actions
+  er ikke kørt eller ændret for dette forslag.
+- Den udvidede 90-dages søgning fandt 47 registrerede meddelelser: Schouw 14,
+  Alm. Brand 13, Novo Nordisk 13, DSV 6 og ChemoMetec 1. Ingen nye fund for
+  ROCKWOOL eller Lundbeck i søgningen; beholdningerne sættes ikke til nul.
+- Historisk grænsetest: Rå OAM-søgning returnerede ChemoMetec 400000609 allerede
+  6. oktober. Rapporten udelukker den den 6. og medtager den den 7. oktober.
+- DSV 400002948: [selskabsmeddelelsen](https://investor.dsv.com/index.php/news-releases/news-release-details/dsv-1184-share-buyback-dsv)
+  angiver 2.147.710 aktier à DKK 1 (0,89 %). Rutinen læser antal aktier,
+  ikke en nominel pengeværdi. Novo 400002919 er markeret til klassekontrol:
+  [meddelelsen](https://www.sec.gov/Archives/edgar/data/353278/000117184326007766/f6k_113026.htm)
+  angiver 59.853.131 egne B-aktier, men den oplyste procentsats bruger den
+  samlede kapital, ikke alene B-klassen. Ingen automatisk klassetildeling.
+- ROCKWOOLs [september-konvertering](https://via.ritzau.dk/pressemeddelelse/15152096/rockwool-as?lang=en&publisherId=90446)
+  flyttede 451.329 fra A til B, til hhv. 97.194.578 og 110.064.652, uden at
+  ændre de samlede 207.259.230 aktier. Brug begge daterede klassetal i næste
+  følsomhedstest efter verifikation mod Nasdaq. Konvertering er ikke et køb
+  af egne aktier.
+- [Forslaget til et dagligt rapporttrin](oam-daily-report-proposal.patch) ligger
+  uden for GitHub Actions. Det er ikke anvendt. Forslaget læser kun databasen
+  og sender rapport og status til kørselsartefakter. OAM-fejl giver en advarsel
+  uden at blokere den eksisterende prognose. Næste trin er en bredere parallelprøve
+  og vurdering af dækning; GLEIF/ANNA's ISIN–LEI-kobling kan afprøves til at afgrænse
+  kandidater og må ikke erstatte klasse- og kildekontrollen.
 
 Kilde: https://www.techinfo.dfsa.dk/web-service-specifications/public-api
 

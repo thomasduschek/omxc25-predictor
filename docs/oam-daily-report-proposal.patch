@@ -1,0 +1,43 @@
+--- a/.github/workflows/update_market_data.yml
++++ b/.github/workflows/update_market_data.yml
+@@ -71,6 +71,40 @@
+ 
+           con.close()
+           PY
++
++      - name: Report OAM treasury-share candidates (read only)
++        id: oam_report
++        continue-on-error: true
++        timeout-minutes: 5
++        shell: bash
++        run: |
++          report="$RUNNER_TEMP/oam-shadow"
++          mkdir -p "$report"
++          status=0
++          if ! command -v pdftotext >/dev/null 2>&1; then
++            sudo apt-get -qq update && sudo apt-get -qq install -y poppler-utils || status=$?
++          fi
++          if [ "$status" -eq 0 ]; then
++            python -m src.free_float_sources.oam_treasury --baseline-db db/omxc25.duckdb > "$report/report.json" || status=$?
++          fi
++          if [ "$status" -eq 0 ] && [ -s "$report/report.json" ]; then
++            echo "OAM report-only pilot completed; candidates do not change free float." >> "$GITHUB_STEP_SUMMARY"
++          else
++            echo "::warning::OAM pilot incomplete (status $status); no OAM data used by the forecast."
++            echo "OAM report incomplete; see the report artifact and logs." >> "$GITHUB_STEP_SUMMARY"
++            if [ "$status" -eq 0 ]; then status=1; fi
++          fi
++          printf '%s\n' "$status" > "$report/scan-exit-code.txt"
++          exit "$status"
++
++      - name: Upload OAM shadow report
++        if: ${{ !cancelled() && steps.oam_report.outcome != 'skipped' && steps.oam_report.outcome != '' }}
++        continue-on-error: true
++        uses: actions/upload-artifact@v4
++        with:
++          name: oam-shadow-report
++          path: ${{ runner.temp }}/oam-shadow/
++          retention-days: 7
+ 
+       - name: Update daily free float and Top 35
+         id: free_float_update

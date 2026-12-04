@@ -31,6 +31,12 @@ TOTAL = re.compile(
     r"\s*(?:stk\.?\s+)?(?:treasury shares|own shares|egne aktier)\b",
     re.IGNORECASE,
 )
+# DSV states the share count before the per-share denomination, not as DKK.
+DSV_TOTAL = re.compile(
+    r"\bDSV A/S holds a total of (" + NUMBER + r") shares of a nominal value of "
+    r"DKK 1(?:[.,]00)? in DSV A/S\b",
+    re.IGNORECASE,
+)
 PCT = re.compile(r"^[\s,]*(?:corresponding to|svarende til)\s+(\d{1,3}(?:[.,]\d+)?)\s*%", re.I)
 CLASS = re.compile(r"\b(?:class\s+[A-Z]\s+(?:shares|stock)|[A-Z]-aktier|share class)\b", re.I)
 
@@ -67,11 +73,12 @@ def api(path, payload=None):
     return json.loads(get_bytes(BASE + path, payload))
 
 
-def parse_totals(text):
+def parse_totals(text, issuer_id=None):
     """Only explicit issuer balances. Missing or conflicting values remain review items."""
     normalized = " ".join(text.replace("\u00ad", "").split())
     results = []
-    for m in TOTAL.finditer(normalized):
+    patterns = (TOTAL, DSV_TOTAL) if issuer_id == "DK-58233528" else (TOTAL,)
+    for m in (match for pattern in patterns for match in pattern.finditer(normalized)):
         n = int(re.sub(r"\D", "", m.group(1)))
         pct = PCT.match(normalized[m.end():m.end() + 120])
         p = Decimal(pct.group(1).replace(",", ".")) if pct else None
@@ -207,7 +214,7 @@ def document_text(link):
     raise ValueError("Unsupported OAM attachment format")
 
 
-def inspect(row, issuers):
+def inspect(row, issuers, require_share_class_review=frozenset()):
     msg_id = row["id"]
     result = {
         "oam_id": msg_id, "issuer": row["IssuerColumn"], "title": row["HeadlineColumn"],
@@ -225,7 +232,7 @@ def inspect(row, issuers):
             raise ValueError("OAM issuer or category not in the expected filter")
         result["tickers"] = list(issuers[issuer_id])
         result["documents"] = links
-        if len(issuers[issuer_id]) != 1:
+        if len(issuers[issuer_id]) != 1 or issuer_id in require_share_class_review:
             result["status"] = "SHARE_CLASS_REVIEW"
             return result
         if not links:
@@ -236,7 +243,7 @@ def inspect(row, issuers):
         found = set()
         for link in links:
             text = document_text(link)
-            values = parse_totals(text)
+            values = parse_totals(text, issuer_id)
             if values:
                 if CLASS.search(" ".join(text.split())):
                     result["status"] = "SHARE_CLASS_REVIEW"
@@ -263,19 +270,35 @@ def summarize(issuers, observations):
     return output
 
 
-def load_issuers(path):
+def load_issuer_policy(path):
     with path.open(encoding="utf-8-sig", newline="") as f:
         rows = list(csv.DictReader(f))
     result = {}
+    class_review = set()
     for row in rows:
         key = row["issuer_id"].strip()
         tickers = tuple(x.strip() for x in row["tickers"].split("|"))
         if not key or not all(tickers) or key in result:
             raise ValueError("Empty or duplicate issuer mapping")
+        flag = row.get("require_share_class_review", "false").strip().lower()
+        if flag not in {"true", "false"}:
+            raise ValueError(f"Invalid share-class review setting for {key}")
+        if flag == "true" or len(tickers) > 1:
+            class_review.add(key)
         result[key] = tickers
     if not result:
         raise ValueError("Empty issuer allowlist")
-    return result
+    return result, frozenset(class_review)
+
+
+def load_issuers(path):
+    return load_issuer_policy(path)[0]
+
+
+def rows_available_as_of(rows, as_of):
+    """For historical playback, exclude notices not yet registered on that date."""
+    return [row for row in rows if datetime.strptime(
+        row["RegistrationDateColumn"], "%d-%m-%Y %H:%M:%S").date() <= as_of]
 
 
 def read_baselines(database, issuers, as_of):
@@ -309,11 +332,11 @@ def main():
         parser.error("--lookback must be 1–90 days")
     if not shutil.which("pdftotext"):
         parser.error("pdftotext is required (Linux: poppler-utils)")
-    issuers = load_issuers(args.issuer_map)
+    issuers, require_share_class_review = load_issuer_policy(args.issuer_map)
     start = args.as_of - timedelta(days=args.lookback)
-    rows = search_rows(issuers, start, args.as_of)
+    rows = rows_available_as_of(search_rows(issuers, start, args.as_of), args.as_of)
     with ThreadPoolExecutor(max_workers=2) as pool:
-        observations = list(pool.map(lambda row: inspect(row, issuers), rows))
+        observations = list(pool.map(lambda row: inspect(row, issuers, require_share_class_review), rows))
     summary = summarize(issuers, observations)
     if args.baseline_db:
         baselines = read_baselines(args.baseline_db, issuers, args.as_of)

@@ -25,6 +25,16 @@ class OAMTests(unittest.TestCase):
         ), {(58514292, Decimal("4.16"))})
         self.assertEqual(oam.parse_totals("Selskabet ejer i alt 0 egne aktier."), {(0, None)})
 
+    def test_dsv_nominal_per_share_does_not_replace_the_count(self):
+        wording = ("After the disclosed transactions, DSV A/S holds a total of "
+                   "2,147,710 shares of a nominal value of DKK 1 in DSV A/S, "
+                   "corresponding to 0.89% of the total number of issued shares.")
+        self.assertEqual(oam.parse_totals(wording, "DK-58233528"),
+                         {(2147710, Decimal("0.89"))})
+        self.assertEqual(oam.parse_totals(wording, "DK-1"), set())
+        nominal_only = "DSV A/S holds a total of DKK 2,147,710 in nominal value in its own shares."
+        self.assertEqual(oam.parse_totals(nominal_only, "DK-58233528"), set())
+
     def test_only_deltas_dont_produce_balance(self):
         self.assertEqual(oam.parse_totals("Total: 104,000 shares acquired in the period."), set())
 
@@ -73,6 +83,24 @@ class OAMTests(unittest.TestCase):
                 patch.object(oam, "pdf_text") as reader:
             self.assertEqual(oam.inspect(row, {"DK-1":("A","B")})["status"], "SHARE_CLASS_REVIEW")
             reader.assert_not_called()
+
+    def test_single_listed_class_is_not_necessarily_single_issuer_class(self):
+        row = {"id":"123", "IssuerColumn":"Novo Nordisk", "HeadlineColumn":"Repurchase",
+               "PublicationDateColumn":"25-11-2026 13:00:00",
+               "RegistrationDateColumn":"25-11-2026 13:00:00"}
+        issuers, policy = oam.load_issuer_policy(oam.ROOT / "config/oam_treasury_pilot.csv")
+        keys = {("Udsteder", "CVR-nr."): "DK-24256790", ("Indberetning", "Type"): "Egne aktier"}
+        with patch.object(oam, "details", return_value=(keys, [oam.BASE + "/filing.pdf"])), \
+                patch.object(oam, "document_text") as reader:
+            result = oam.inspect(row, issuers, policy)
+            self.assertEqual(result["status"], "SHARE_CLASS_REVIEW")
+            self.assertEqual(result["tickers"], ["NOVO B"])
+            self.assertIsNone(result["total_shares_held"])
+            reader.assert_not_called()
+
+    def test_historical_playback_excludes_late_registration_until_available(self):
+        rows = [{"RegistrationDateColumn": f"{d:02d}-12-2026 12:00:00"} for d in (2, 3, 4)]
+        self.assertEqual(oam.rows_available_as_of(rows, END), rows[:2])
 
     def test_newer_unknown_is_not_replaced_by_old_candidate(self):
         old = {"issuer_id":"DK-1", "oam_id":"1", "published_local":"22-11-2026 12:00:00",
