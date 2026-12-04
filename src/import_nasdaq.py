@@ -1,5 +1,6 @@
 from pathlib import Path
 import re
+import math
 
 import pandas as pd
 
@@ -31,6 +32,11 @@ def parse_number(value):
         return float(text)
     except ValueError:
         return None
+
+
+def parse_price(value):
+    price = parse_number(value)
+    return price if price is not None and math.isfinite(price) and price > 0 else None
 
 
 def import_file(path: Path):
@@ -94,6 +100,13 @@ def import_file(path: Path):
         parse_number
     )
 
+    for target, source in (
+        ("open", "Opening price"),
+        ("high", "High price"),
+        ("low", "Low price"),
+    ):
+        result[target] = df[source].apply(parse_price)
+
     result["source_file"] = path.name
 
     result = result.dropna(
@@ -112,7 +125,7 @@ def import_file(path: Path):
     )
 
     con.execute("""
-        INSERT OR REPLACE INTO daily_market
+        INSERT INTO daily_market
         (
             date,
             ticker,
@@ -121,7 +134,10 @@ def import_file(path: Path):
             trades,
             vwap,
             close,
-            source_file
+            source_file,
+            "open",
+            "high",
+            "low"
         )
         SELECT
             date,
@@ -131,8 +147,21 @@ def import_file(path: Path):
             trades,
             vwap,
             close,
-            source_file
+            source_file,
+            "open",
+            "high",
+            "low"
         FROM market_data
+        ON CONFLICT (date, ticker) DO UPDATE SET
+            turnover = excluded.turnover,
+            volume = excluded.volume,
+            trades = excluded.trades,
+            vwap = excluded.vwap,
+            close = excluded.close,
+            source_file = excluded.source_file,
+            "open" = COALESCE(excluded."open", daily_market."open"),
+            "high" = COALESCE(excluded."high", daily_market."high"),
+            "low" = COALESCE(excluded."low", daily_market."low")
     """)
 
     con.close()

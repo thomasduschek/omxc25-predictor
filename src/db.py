@@ -135,6 +135,11 @@ def init():
         "UNIQUE(date,ticker))"
     )
 
+    # Additive migration for existing DuckDB files. Historical bars remain NULL
+    # until Nasdaq data for their individual dates is imported again.
+    for column in ("open", "high", "low"):
+        con.execute(f'ALTER TABLE daily_market ADD COLUMN IF NOT EXISTS "{column}" DOUBLE')
+
     con.execute(
         "CREATE TABLE IF NOT EXISTS corporate_actions ("
         "event_date DATE, "
