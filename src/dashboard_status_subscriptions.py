@@ -94,7 +94,8 @@ def render_subscriptions():
 
 # The pilot is deliberately excluded from production and from scheduled sends.
 _STAGE_HOST = "omxc25-statusmail-test.onrender.com"
-_STAGE_SLOT = "staging:manual-status-report-v1"
+_STAGE_DAY_SLOT = "staging:manual-status-report-v1"
+_STAGE_WEEK_SLOT = "staging:manual-weekly-report-v1"
 
 
 def _stage_recipient():
@@ -125,30 +126,38 @@ def _stage_report(recipient):
             ORDER BY f.market_cutoff DESC LIMIT 25
         """, [ticker, datetime.now(COPENHAGEN).date()]).fetchall()
         as_of = next((day for (day,) in dates if send_day(day, frequency)), None)
+        partial_week = as_of is None and frequency == "weekly" and bool(dates)
+        if partial_week:
+            # Staging can carry a frozen snapshot taken before the last trading day.
+            as_of = dates[0][0]
         if as_of is None:
             raise ValueError("Ingen afsluttet periode med både handelstal og en arkiveret prognose.")
         subject, body = build_report(db, ticker, as_of, frequency, require_fresh=True)
-    return sub_id, frequency, as_of, "Test | " + subject, body
+    prefix = "Test | Uge til dato | " if partial_week else "Test | "
+    if partial_week:
+        body = "Test af ugeformatet med tal til dato. Ugen er ikke afsluttet i testdata.\n\n" + body
+    return sub_id, frequency, as_of, prefix + subject, body
 
 
 def _stage_send(recipient, report):
     if not recipient or recipient != _stage_recipient():
         raise ValueError("Testafsendelse er slået fra.")
     sub_id, frequency, _, subject, body = report
+    slot = _STAGE_WEEK_SLOT if frequency == "weekly" else _STAGE_DAY_SLOT
     validate_configuration(os.environ)
     body += (
         "\\nEngangstest fra Predictorens testside. Faste udsendelser er ikke slået til.\\n"
         "Ændr frekvens ved at vælge samme aktie og mailadresse på Predictoren og bekræfte igen.\\n"
         f"Afmeld: {unsubscribe_link(sub_id)}\\n"
     )
-    if not reserve(sub_id, _STAGE_SLOT, frequency):
+    if not reserve(sub_id, slot, frequency):
         return "already_reserved"
     try:
         send_mail(subject, body, recipient_email=recipient)
     except (smtplib.SMTPException, OSError, ValueError):
-        finish(sub_id, _STAGE_SLOT, False)
+        finish(sub_id, slot, False)
         return "uncertain"
-    finish(sub_id, _STAGE_SLOT, True)
+    finish(sub_id, slot, True)
     return "accepted"
 
 
@@ -157,7 +166,7 @@ def _render_stage_report():
     if not recipient:
         return
     with st.sidebar.expander("Statusmail · send én testmail"):
-        st.caption("Send en rigtig rapport fra den seneste afsluttede periode i testdata. Kun til testadressen. Ingen faste udsendelser.")
+        st.caption("Send én rapport pr. frekvens med de seneste tilgængelige testdata. Kun til testadressen. Ingen faste udsendelser.")
         try:
             report = _stage_report(recipient)
             if report is None:
