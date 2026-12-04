@@ -11,6 +11,8 @@ from urllib.parse import urlencode, urlsplit
 from uuid import UUID, uuid4
 
 import psycopg
+from psycopg.conninfo import conninfo_to_dict
+from requests.certs import where as application_ca_bundle
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS status_subscriptions (
@@ -45,7 +47,12 @@ def connection():
         raise ValueError("Abonnementsdatabase er ikke konfigureret.")
     # Apply the timeout inside the transaction so pooled endpoints do not
     # have to accept a libpq startup options parameter.
-    with psycopg.connect(uri, connect_timeout=7) as conn:
+    params = conninfo_to_dict(uri)
+    overrides = {}
+    if params.get("sslmode") == "verify-full" and params.get("sslrootcert") == "system":
+        # Use the app's public CA bundle rather than libpq's compiled-in path.
+        overrides["sslrootcert"] = application_ca_bundle()
+    with psycopg.connect(uri, connect_timeout=7, **overrides) as conn:
         conn.execute("SET LOCAL statement_timeout = '7s'")
         yield conn
 
@@ -200,6 +207,10 @@ def main():
             err = str(exc).casefold()
             category = next((name for value, name in (
                 ("resolve host", "dns"),
+                ("unable to get local issuer", "tls-issuer"),
+                ("hostname mismatch", "tls-hostname"),
+                ("certificate verify failed", "tls-verification"),
+                ("root certificate", "tls-roots"),
                 ("certificate", "tls"),
                 ("channel binding", "channel-binding"),
                 ("password authentication", "authentication"),
