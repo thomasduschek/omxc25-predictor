@@ -29,6 +29,7 @@ from src.reference_period import (
 
 from src.period_analysis import analyze_period
 from src.dashboard_free_float_quality import render_free_float_quality
+from src.dashboard_status_subscriptions import render_subscriptions
 
 from src.dashboard_archive import (
     render_forecast_archive,
@@ -59,6 +60,8 @@ st.set_page_config(
     page_icon="📊",
     layout="wide",
 )
+
+render_subscriptions()
 
 st.markdown(
     """

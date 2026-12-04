@@ -132,13 +132,14 @@ def build_report(con, ticker, as_of, frequency, *, require_fresh=False):
     return subject, "\n".join(lines) + "\n"
 
 
-def smtp_send(subject, body, env=None, smtp_cls=smtplib.SMTP_SSL):
+def smtp_send(subject, body, env=None, smtp_cls=smtplib.SMTP_SSL, *, recipient_email=None):
     env = os.environ if env is None else env
-    names = ("STATUS_SMTP_HOST", "STATUS_SMTP_USER", "STATUS_SMTP_PASSWORD", "STATUS_MAIL_FROM", "STATUS_MAIL_TO")
-    if not all(env.get(k) for k in names):
+    names = ("STATUS_SMTP_HOST", "STATUS_SMTP_USER", "STATUS_SMTP_PASSWORD", "STATUS_MAIL_FROM")
+    recipient_email = recipient_email or env.get("STATUS_MAIL_TO")
+    if not recipient_email or not all(env.get(k) for k in names):
         raise ValueError("Mailopsætning mangler; intet er sendt.")
     sender = Address(addr_spec=env["STATUS_MAIL_FROM"])
-    recipient = Address(addr_spec=env["STATUS_MAIL_TO"])
+    recipient = Address(addr_spec=recipient_email)
     if not all(a.username and a.domain for a in (sender, recipient)):
         raise ValueError("Afsender og modtager skal være hver én gyldig mailadresse.")
     msg = EmailMessage()

@@ -1,0 +1,25 @@
+--- a/.github/workflows/update_market_data.yml
++++ b/.github/workflows/update_market_data.yml
+@@ -115,6 +115,22 @@
+           git commit -m "Update Nasdaq market data"
+           git push
+ 
++      - name: Send opted-in C25 company reports
++        if: ${{ github.event_name == 'schedule' && steps.forecast_archive.outcome == 'success' && vars.C25_SUBSCRIPTIONS_ENABLED == 'true' }}
++        continue-on-error: true
++        timeout-minutes: 10
++        env:
++          C25_SUBSCRIPTIONS_ENABLED: ${{ vars.C25_SUBSCRIPTIONS_ENABLED }}
++          C25_SUBSCRIPTIONS_DB: ${{ secrets.C25_SUBSCRIPTIONS_DB }}
++          C25_SUBSCRIPTIONS_URL: ${{ vars.C25_SUBSCRIPTIONS_URL }}
++          C25_SUBSCRIPTIONS_SIGNING_KEY: ${{ secrets.C25_SUBSCRIPTIONS_SIGNING_KEY }}
++          STATUS_SMTP_HOST: ${{ secrets.C25_STATUS_SMTP_HOST }}
++          STATUS_SMTP_PORT: ${{ secrets.C25_STATUS_SMTP_PORT || '465' }}
++          STATUS_SMTP_USER: ${{ secrets.C25_STATUS_SMTP_USER }}
++          STATUS_SMTP_PASSWORD: ${{ secrets.C25_STATUS_SMTP_PASSWORD }}
++          STATUS_MAIL_FROM: ${{ secrets.C25_STATUS_MAIL_FROM }}
++        run: python -m src.send_status_subscriptions --send
++
+       - name: Report OMXC25 constituent status
+         run: |
+             code="${{ steps.c25_check.outputs.exit_code }}"
