@@ -1,0 +1,33 @@
+--- a/.github/workflows/update_market_data.yml
++++ b/.github/workflows/update_market_data.yml
+@@ -115,6 +115,30 @@
+           git commit -m "Update Nasdaq market data"
+           git push
+ 
++      - name: Send configured C25 company status
++        if: ${{ github.event_name == 'schedule' && github.run_attempt == 1 && steps.forecast_archive.outcome == 'success' && vars.C25_STATUS_ENABLED == 'true' }}
++        continue-on-error: true
++        timeout-minutes: 2
++        env:
++          STATUS_TICKER: ${{ vars.C25_STATUS_TICKER }}
++          STATUS_FREQUENCY: ${{ vars.C25_STATUS_FREQUENCY }}
++          STATUS_SMTP_HOST: ${{ secrets.C25_STATUS_SMTP_HOST }}
++          STATUS_SMTP_PORT: ${{ secrets.C25_STATUS_SMTP_PORT }}
++          STATUS_SMTP_USER: ${{ secrets.C25_STATUS_SMTP_USER }}
++          STATUS_SMTP_PASSWORD: ${{ secrets.C25_STATUS_SMTP_PASSWORD }}
++          STATUS_MAIL_FROM: ${{ secrets.C25_STATUS_MAIL_FROM }}
++          STATUS_MAIL_TO: ${{ secrets.C25_STATUS_MAIL_TO }}
++        shell: bash
++        run: |
++          case "$STATUS_FREQUENCY" in
++            daily|weekly) ;;
++            *) echo "::error::Choose daily or weekly for the C25 status mail."; exit 1 ;;
++          esac
++          if [ -z "$STATUS_TICKER" ]; then
++            echo "::error::Choose a ticker for the C25 status mail."; exit 1
++          fi
++          python -m src.company_status_email --ticker="$STATUS_TICKER" --frequency="$STATUS_FREQUENCY" --send
++
+       - name: Report OMXC25 constituent status
+         run: |
+             code="${{ steps.c25_check.outputs.exit_code }}"
