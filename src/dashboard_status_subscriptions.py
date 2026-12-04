@@ -1,4 +1,5 @@
 """Self-service status email signup for the Predictor."""
+from datetime import datetime
 import os
 import smtplib
 
@@ -8,7 +9,10 @@ import streamlit as st
 from src.status_mail_transport import send_mail, validate_configuration
 from src.db import DB_PATH
 import duckdb
-from src.status_subscriptions import confirm, link, request_confirmation, unsubscribe
+from src.company_status_email import COPENHAGEN, build_report, send_day
+from src.status_subscriptions import (
+    confirm, connection, finish, link, request_confirmation, reserve, unsubscribe, unsubscribe_link,
+)
 
 CONFIRM = "c25_confirm"
 UNSUBSCRIBE = "c25_unsubscribe"
@@ -45,6 +49,7 @@ def render_subscriptions():
     notice = st.session_state.pop("c25_subscription_notice", None)
     if notice:
         st.info(notice)
+    _render_stage_report()
     with st.sidebar.expander("Statusmail · tilmeld eller skift frekvens"):
         # No chart computation or database writes on form load.
         try:
@@ -86,3 +91,91 @@ def render_subscriptions():
             st.error("Kontrollér mailadressen, eller prøv igen senere.")
         else:
             st.success(GENERIC_SUCCESS)
+
+# The pilot is deliberately excluded from production and from scheduled sends.
+_STAGE_HOST = "omxc25-statusmail-test.onrender.com"
+_STAGE_SLOT = "staging:manual-status-report-v1"
+
+
+def _stage_recipient():
+    if (
+        os.environ.get("RENDER_EXTERNAL_HOSTNAME") != _STAGE_HOST
+        or os.environ.get("C25_SUBSCRIPTIONS_STAGE") != "true"
+        or os.environ.get("C25_SUBSCRIPTIONS_ENABLED") != "true"
+    ):
+        return ""
+    return os.environ.get("C25_SUBSCRIPTIONS_TEST_RECIPIENT", "").strip().lower()
+
+
+def _stage_report(recipient):
+    # Inspect only the designated recipient's confirmed test subscription.
+    with connection() as conn:
+        subscriptions = conn.execute(
+            "SELECT id, ticker, frequency FROM status_subscriptions WHERE lower(email) = %s LIMIT 2",
+            (recipient,),
+        ).fetchall()
+    if len(subscriptions) != 1:
+        return None
+    sub_id, ticker, frequency = subscriptions[0]
+    with duckdb.connect(str(DB_PATH), read_only=True) as db:
+        dates = db.execute("""
+            SELECT DISTINCT f.market_cutoff FROM forecast_snapshots f
+            JOIN daily_market m ON m.date = f.market_cutoff AND m.ticker = ?
+            WHERE f.calculation_mode = 'forecast' AND f.market_cutoff <= ?
+            ORDER BY f.market_cutoff DESC LIMIT 25
+        """, [ticker, datetime.now(COPENHAGEN).date()]).fetchall()
+        as_of = next((day for (day,) in dates if send_day(day, frequency)), None)
+        if as_of is None:
+            raise ValueError("Ingen afsluttet periode med både handelstal og en arkiveret prognose.")
+        subject, body = build_report(db, ticker, as_of, frequency, require_fresh=True)
+    return sub_id, frequency, as_of, "Test | " + subject, body
+
+
+def _stage_send(recipient, report):
+    if not recipient or recipient != _stage_recipient():
+        raise ValueError("Testafsendelse er slået fra.")
+    sub_id, frequency, _, subject, body = report
+    validate_configuration(os.environ)
+    body += (
+        "\\nEngangstest fra Predictorens testside. Faste udsendelser er ikke slået til.\\n"
+        "Ændr frekvens ved at vælge samme aktie og mailadresse på Predictoren og bekræfte igen.\\n"
+        f"Afmeld: {unsubscribe_link(sub_id)}\\n"
+    )
+    if not reserve(sub_id, _STAGE_SLOT, frequency):
+        return "already_reserved"
+    try:
+        send_mail(subject, body, recipient_email=recipient)
+    except (smtplib.SMTPException, OSError, ValueError):
+        finish(sub_id, _STAGE_SLOT, False)
+        return "uncertain"
+    finish(sub_id, _STAGE_SLOT, True)
+    return "accepted"
+
+
+def _render_stage_report():
+    recipient = _stage_recipient()
+    if not recipient:
+        return
+    with st.sidebar.expander("Statusmail · send én testmail"):
+        st.caption("Send en rigtig rapport fra den seneste afsluttede periode i testdata. Kun til testadressen. Ingen faste udsendelser.")
+        try:
+            report = _stage_report(recipient)
+            if report is None:
+                st.info("Testen kræver præcis én bekræftet tilmelding til testadressen.")
+                return
+            sub_id, frequency, as_of, subject, body = report
+            st.write(subject)
+            st.text(body)
+            st.caption("Mailen indeholder også et link til afmelding.")
+            if not st.button("Send én testmail", key=f"stage-status:{sub_id}:{frequency}:{as_of}"):
+                return
+            result = _stage_send(recipient, report)
+        except (duckdb.Error, psycopg.Error, OSError, ValueError):
+            st.error("Kunne ikke gennemføre testen. Prøv ikke igen, hvis mailen allerede er kommet.")
+            return
+        if result == "accepted":
+            st.success("Mailen er accepteret af afsenderen. Tjek din indbakke.")
+        elif result == "uncertain":
+            st.warning("Det kunne ikke bekræftes, at afsenderen accepterede mailen. Der sendes ikke igen automatisk.")
+        else:
+            st.info("Testmailen er allerede forsøgt sendt, eller tilmeldingen er ændret.")
