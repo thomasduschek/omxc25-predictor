@@ -10,7 +10,7 @@ import os
 import subprocess
 import sys
 
-from datetime import datetime
+from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 from src.db import connect
@@ -86,11 +86,10 @@ def share_count_status(as_of):
         con.close()
 
 
-def update_daily(dry_run=True):
+def update_daily(dry_run=True, as_of=None):
 
-    today = datetime.now(
-        ZoneInfo("Europe/Copenhagen")
-    ).date()
+    local_today = datetime.now(ZoneInfo("Europe/Copenhagen")).date()
+    today = as_of or local_today
 
     print("DAILY FREE FLOAT UPDATE")
     print("=" * 72)
@@ -159,6 +158,10 @@ def update_daily(dry_run=True):
             print(
                 "DRY RUN: Nasdaq refresh skipped"
             )
+
+        elif today < local_today:
+
+            print("Historical replay: current Nasdaq share counts are not used.")
 
         else:
 
@@ -242,8 +245,9 @@ if __name__ == "__main__":
         action="store_true",
     )
 
+    parser.add_argument("--as-of", type=date.fromisoformat)
     args = parser.parse_args()
 
     update_daily(
-        dry_run=not args.commit
+        dry_run=not args.commit, as_of=args.as_of
     )

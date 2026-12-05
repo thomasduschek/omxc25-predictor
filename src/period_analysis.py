@@ -26,16 +26,17 @@ from src.trading_calendar import (
 def analyze_period(
     review_month=None,
     review_year=None,
+    *, as_of=None,
 ):
     """
     Select the appropriate analysis for a reference
     period based on available historical data.
     """
 
-    today = date.today()
+    today = as_of or date.today()
 
     if review_month is None and review_year is None:
-        period = get_active_reference_period()
+        period = get_active_reference_period(as_of=today)
 
     elif review_month is not None and review_year is not None:
         period = get_reference_period(
@@ -121,6 +122,7 @@ def analyze_period(
         result = build_forecast(
             period.review_month,
             period.review_year,
+            as_of=as_of,
         )
 
         mode = (

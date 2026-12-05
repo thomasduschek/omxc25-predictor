@@ -8,6 +8,11 @@ on:
 
   # Gør det også muligt at starte opdateringen manuelt
   workflow_dispatch:
+    inputs:
+      replay_session:
+        description: "Optional: replay the latest completed XCSE session (YYYY-MM-DD)"
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -29,13 +34,29 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
+      - name: Select a single XCSE session
+        id: run_session
+        env:
+          TRIGGER_EVENT: ${{ github.event_name }}
+          REPLAY_SESSION: ${{ inputs.replay_session }}
+        run: |
+          if [ -n "$REPLAY_SESSION" ]; then
+            session=$(python -m src.predictor_run_session --replay "$REPLAY_SESSION")
+          elif [ "$TRIGGER_EVENT" = schedule ]; then
+            session=$(python -m src.predictor_run_session --scheduled)
+          else
+            session=$(python -m src.predictor_run_session)
+          fi
+          echo "as_of=$session" >> "$GITHUB_OUTPUT"
+          echo "XCSE session: $session"
+
       - name: Prepare raw data directory
         run: |
           mkdir -p data/raw
           find data/raw -maxdepth 1 -type f -name '*.csv' -delete
 
       - name: Fetch latest Nasdaq data
-        run: python -m src.fetch_nasdaq
+        run: python -m src.fetch_nasdaq --as-of "${{ steps.run_session.outputs.as_of }}"
 
       - name: Import Nasdaq data
         run: python -m src.import_nasdaq
@@ -47,7 +68,7 @@ jobs:
         id: c25_check
         run: |
             set +e
-            python -m src.fetch_c25_constituents --strict
+            python -m src.fetch_c25_constituents --strict --as-of "${{ steps.run_session.outputs.as_of }}"
             code=$?
             echo "exit_code=$code" >> "$GITHUB_OUTPUT"
             exit 0
@@ -110,13 +131,13 @@ jobs:
         id: free_float_update
         if: steps.c25_check.outputs.exit_code == '0'
         continue-on-error: true
-        run: python -m src.update_daily_free_float --commit
+        run: python -m src.update_daily_free_float --commit --as-of "${{ steps.run_session.outputs.as_of }}"
 
       - name: Archive daily OMXC25 forecast
         id: forecast_archive
         if: steps.c25_check.outputs.exit_code == '0' && steps.free_float_update.outputs.snapshot_ready == 'true'
         continue-on-error: true
-        run: python -m src.archive_daily_forecast
+        run: python -m src.archive_daily_forecast --as-of "${{ steps.run_session.outputs.as_of }}"
 
       - name: Report forecast archive status
         if: always()

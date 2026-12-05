@@ -1,3 +1,4 @@
+import argparse
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -144,13 +145,14 @@ def download_share(
     ticker,
     nasdaq_id,
     latest_date=None,
+    *, as_of=None,
 ):
     RAW_DIR.mkdir(
         parents=True,
         exist_ok=True,
     )
 
-    to_date = date.today()
+    to_date = as_of or date.today()
 
     if latest_date is None:
 
@@ -597,7 +599,7 @@ def download_share(
 # MAIN
 # =========================================================
 
-def main():
+def main(as_of=None):
 
     universe = get_universe()
 
@@ -644,6 +646,7 @@ def main():
 
         result = download_share(
             ticker=ticker,
+            as_of=as_of,
             nasdaq_id=row[
                 "nasdaq_id"
             ],
@@ -770,4 +773,6 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--as-of", type=date.fromisoformat)
+    main(as_of=parser.parse_args().as_of)

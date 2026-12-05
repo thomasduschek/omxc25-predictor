@@ -1,3 +1,4 @@
+import argparse
 from datetime import date
 from io import BytesIO
 import sys
@@ -18,8 +19,8 @@ URL_TEMPLATE = (
 )
 
 
-def download_official_c25():
-    today = date.today()
+def download_official_c25(as_of=None):
+    today = as_of or date.today()
 
     url = URL_TEMPLATE.format(
         index_code=INDEX_CODE,
@@ -114,16 +115,18 @@ def download_official_c25():
     return df.reset_index(drop=True), url
 
 
-def get_expected_c25():
+def get_expected_c25(as_of=None):
+    as_of = as_of or date.today()
     con = connect()
 
     rows = con.execute(
         """
         SELECT ticker
         FROM c25_membership_history
-        WHERE valid_to IS NULL
+        WHERE valid_from <= ? AND (valid_to IS NULL OR valid_to >= ?)
         ORDER BY ticker
-        """
+        """,
+        [as_of, as_of]
     ).fetchall()
 
     con.close()
@@ -134,19 +137,19 @@ def get_expected_c25():
     }
 
 
-def main():
+def main(as_of=None):
 
     print("OFFICIAL OMXC25 CONSTITUENT CHECK")
     print("=" * 72)
 
     try:
-        official_df, url = download_official_c25()
+        official_df, url = download_official_c25(as_of)
 
         official = set(
             official_df["Security Symbol"]
         )
 
-        expected = get_expected_c25()
+        expected = get_expected_c25(as_of)
 
         print("Source:", url)
         print("Official securities:", len(official))
@@ -185,4 +188,7 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--strict", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--as-of", type=date.fromisoformat)
+    sys.exit(main(parser.parse_args().as_of))

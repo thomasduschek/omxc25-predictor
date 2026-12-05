@@ -725,7 +725,7 @@ def print_scenarios(
 
 
 
-def build_forecast(review_month=None, review_year=None):
+def build_forecast(review_month=None, review_year=None, *, as_of=None):
     """
     Build the OMXC25 cutoff forecast for the active
     or an explicitly selected reference period.
@@ -734,7 +734,7 @@ def build_forecast(review_month=None, review_year=None):
     init()
 
     if review_month is None and review_year is None:
-        period = get_active_reference_period()
+        period = get_active_reference_period(as_of=as_of)
 
     elif review_month is not None and review_year is not None:
         period = get_reference_period(
@@ -757,7 +757,7 @@ def build_forecast(review_month=None, review_year=None):
         cutoff = latest_market_date(
             con,
             start,
-            end,
+            min(end, as_of) if as_of is not None else end,
         )
 
         ff_date = latest_free_float_date(
@@ -787,6 +787,7 @@ def build_forecast(review_month=None, review_year=None):
         membership = get_membership_context(
             con,
             period,
+            as_of=as_of,
         )
 
         if len(membership["baseline_members"]) != 25:
