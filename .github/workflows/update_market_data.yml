@@ -106,7 +106,7 @@ jobs:
             sudo apt-get -qq update && sudo apt-get -qq install -y poppler-utils || status=$?
           fi
           if [ "$status" -eq 0 ]; then
-            python -m src.free_float_sources.oam_treasury --baseline-db db/omxc25.duckdb > "$report/report.json" || status=$?
+            python -m src.free_float_sources.oam_treasury --as-of "${{ steps.run_session.outputs.as_of }}" --baseline-db db/omxc25.duckdb > "$report/report.json" || status=$?
           fi
           if [ "$status" -eq 0 ] && [ -s "$report/report.json" ]; then
             echo "OAM report-only pilot completed; candidates do not change free float." >> "$GITHUB_STEP_SUMMARY"
