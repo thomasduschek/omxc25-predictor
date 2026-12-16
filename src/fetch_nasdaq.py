@@ -18,6 +18,9 @@ RAW_DIR = ROOT / "data" / "raw"
 HISTORY_DAYS = 3650
 OVERLAP_DAYS = 7
 
+# The chart feed can include First North trades under the Main Market ID.
+MAIN_MARKET_START = {"DONKEY": date(2026, 12, 16)}
+
 BASE_URL = (
     "https://api.nasdaq.com/api/nordic/"
     "instruments/{nasdaq_id}/chart/download"
@@ -179,6 +182,12 @@ def download_share(
 
         mode = "incremental"
 
+    market_start = MAIN_MARKET_START.get(ticker)
+    if market_start is not None:
+        if to_date < market_start:
+            return {"ticker": ticker, "status": "NOT_YET_LISTED"}
+        from_date = max(from_date, market_start)
+
     if from_date > to_date:
         from_date = to_date
 
@@ -245,6 +254,14 @@ def download_share(
                 [],
             )
         )
+
+        if market_start is not None:
+            # Defend against an API response containing trades outside the request.
+            rows = [
+                row for row in rows
+                if (day := pd.to_datetime(row.get("dateTime"), errors="coerce")) is not None
+                and pd.notna(day) and from_date <= day.date() <= to_date
+            ]
 
         # -------------------------------------------------
         # Truly empty API result
@@ -603,7 +620,10 @@ def main(as_of=None):
 
     universe = get_universe()
 
-    rows = universe.dropna(
+    session_date = as_of or date.today()
+    rows = universe[universe["ticker"].map(
+        lambda ticker: MAIN_MARKET_START.get(ticker, date.min) <= session_date
+    )].dropna(
         subset=[
             "nasdaq_id",
         ]
