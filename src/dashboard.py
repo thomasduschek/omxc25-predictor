@@ -106,6 +106,12 @@ st.markdown(
 
 st.title("OMXC25 Predictor")
 
+st.warning(
+    "Arkivvisning: Data på denne Streamlit-side opdateres ikke længere. "
+    "Brug [den adgangsbeskyttede Predictor på Render]"
+    "(https://omxc25-predictor-pilot.onrender.com) for de seneste data."
+)
+
 st.caption(
     "Forecast baseret på OMXCPI-universet, "
     "free-float market cap / Top-35 eligibility "
