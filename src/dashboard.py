@@ -113,6 +113,24 @@ st.caption(
 )
 
 
+# A branch-local smoke test, isolated from the forecast database.
+from pathlib import Path as _PilotPath
+
+_pilot_data = _PilotPath(__file__).resolve().parents[1] / "db" / "pilot_donkey.duckdb"
+if _pilot_data.is_file():
+    import duckdb as _pilot_duckdb
+
+    with _pilot_duckdb.connect(str(_pilot_data), read_only=True) as _pilot_con:
+        _pilot_rows = _pilot_con.execute(
+            """SELECT date AS Handelsdag, volume AS Antal_aktier,
+                      turnover AS Omsætning, trades AS Handler, close AS Lukkekurs
+               FROM daily_market WHERE ticker = 'DONKEY' ORDER BY date DESC"""
+        ).df()
+    with st.expander("Pilottest: Donkey Republic (DONKEY)", expanded=True):
+        st.caption("Nasdaq Copenhagen Main Market. Separat testdatabase; C25-prognosen er uændret.")
+        st.dataframe(_pilot_rows, hide_index=True)
+
+
 # =========================================================
 # DATABASE
 # =========================================================
